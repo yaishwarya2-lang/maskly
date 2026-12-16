@@ -44,12 +44,23 @@ def _clear_chat() -> None:
     st.session_state.display_log = []
 
 
+def _default_proxy_url() -> str:
+    # On Streamlit Community Cloud there's no PROXY_URL env var to set, so
+    # prefer a secret (configured in the app's Settings > Secrets) when one
+    # exists; st.secrets raises if no secrets.toml exists at all, hence the
+    # try/except rather than a plain "in" check.
+    try:
+        if "PROXY_URL" in st.secrets:
+            return st.secrets["PROXY_URL"]
+    except Exception:
+        pass
+    return os.environ.get("PROXY_URL", "http://127.0.0.1:8000")
+
+
 with st.sidebar:
     st.header("Chat settings")
     user_id = st.text_input("X-User-Id", value="employee")
-    proxy_url = st.text_input(
-        "Proxy URL", value=os.environ.get("PROXY_URL", "http://127.0.0.1:8000")
-    )
+    proxy_url = st.text_input("Proxy URL", value=_default_proxy_url())
     message_count = len(st.session_state.display_log)
     st.caption(f"{message_count} message{'s' if message_count != 1 else ''} in this chat")
     st.button(
