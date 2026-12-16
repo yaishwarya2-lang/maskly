@@ -11,6 +11,9 @@ class TestVerhoeffChecksum:
     def test_valid_dashed(self):
         assert verhoeff_checksum("4567-8901-2341") is True
 
+    def test_valid_dotted(self):
+        assert verhoeff_checksum("3456.7890.1238") is True
+
     def test_invalid_checksum(self):
         assert verhoeff_checksum("234567890120") is False
 
@@ -30,6 +33,9 @@ class TestLuhnChecksum:
 
     def test_valid_dashed(self):
         assert luhn_checksum("3400-0012-3456-7897") is True
+
+    def test_valid_dotted(self):
+        assert luhn_checksum("3400.0012.3456.7897") is True
 
     def test_invalid_checksum(self):
         assert luhn_checksum("4000001234567890") is False
@@ -51,8 +57,10 @@ class TestPanFormat:
     def test_missing_trailing_letter(self):
         assert is_valid_pan("ABCDE12345") is False
 
-    def test_lowercase_rejected(self):
-        assert is_valid_pan("abcde1234f") is False
+    def test_lowercase_accepted(self):
+        # Case-insensitive on purpose: a casually-typed lowercase PAN is still
+        # a PAN and should still be caught, not silently waved through.
+        assert is_valid_pan("abcde1234f") is True
 
     def test_wrong_digit_count(self):
         assert is_valid_pan("ABCDE123F") is False

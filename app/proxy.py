@@ -1,4 +1,5 @@
 import os
+import secrets
 
 import httpx
 
@@ -8,16 +9,25 @@ from app.policy import action_for, overall_action
 
 detector = RegexDetector()
 
+# Deliberately vague about the exact placeholder shape: naming the literal
+# format (e.g. "<EMAIL_1>") in a disclosed system prompt lets an upstream
+# model — malicious, prompt-injected, or just obedient — emit a guessed
+# token and have restore() blindly fill it in with a real secret it never
+# legitimately saw. The per-request nonce in the real tokens (see
+# _redact_conversation) is what actually makes guessing infeasible; this
+# notice only needs to tell the model to leave such tokens alone.
 PLACEHOLDER_NOTICE = (
-    "Some values in the following messages have been replaced with placeholders "
-    "like <EMAIL_1> or <PHONE_IN_1>. Keep every placeholder exactly as written in "
-    "your response; do not alter, remove, or attempt to guess the original value."
+    "Some values in the following messages have been replaced with opaque "
+    "placeholder tokens wrapped in angle brackets. Keep every such token exactly "
+    "as written in your response; do not alter, remove, or output a token of "
+    "this shape that was not present in the input."
 )
 
 
 class BlockedError(Exception):
-    def __init__(self, categories: list[str]):
+    def __init__(self, categories: list[str], findings: list[Finding] | None = None):
         self.categories = categories
+        self.findings = findings or []
         super().__init__(f"blocked: {categories}")
 
 
@@ -25,10 +35,56 @@ def scan_messages(messages: list[dict]) -> list[list[Finding]]:
     return [detector.detect(m["content"]) for m in messages]
 
 
+# Entity types checked for cross-message splitting. Deliberately excludes
+# EMAIL (and PHONE_IN): EMAIL's domain/TLD match is open-ended
+# ([A-Za-z]{2,} with no upper bound), so concatenating messages with no
+# separator makes it "bleed" into whatever letters happen to start the next
+# message, producing false positives on completely ordinary conversations
+# (confirmed in testing — ordinary email-then-reply turns tripped this).
+# The types below are fixed-width or keyword-anchored, so a concatenated
+# match only happens when the pieces genuinely line up.
+_CROSS_MESSAGE_TYPES = {
+    "PAN",
+    "AADHAAR",
+    "CREDIT_CARD",
+    "AWS_ACCESS_KEY",
+    "AWS_SECRET_KEY",
+    "PRIVATE_KEY",
+}
+
+
+def find_cross_message_findings(
+    messages: list[dict], findings_per_message: list[list[Finding]]
+) -> list[Finding]:
+    """Findings visible only when the whole conversation is read as one block
+    of text — e.g. a sensitive value split across adjacent messages
+    ("ABCPE" then "1234F") specifically to dodge per-message scanning.
+
+    These can't be safely redacted in place (the value doesn't exist as a
+    single span in any one message), so callers should treat their presence
+    as block-worthy regardless of the entity type's own configured policy
+    action: failing closed beats silently letting a detected value through.
+
+    Best-effort mitigation for one specific splitting strategy (no gap
+    between the pieces), not a complete defense against every way text
+    could be split across turns.
+    """
+    flat_findings = [f for fs in findings_per_message for f in fs]
+    seen = {(f.type, f.text) for f in flat_findings}
+    combined_text = "".join(m["content"] for m in messages)
+    concat_findings = detector.detect(combined_text)
+    return [
+        f
+        for f in concat_findings
+        if f.type in _CROSS_MESSAGE_TYPES and (f.type, f.text) not in seen
+    ]
+
+
 def _redact_conversation(
     texts: list[str],
     findings_per_message: list[list[Finding]],
     policy: dict[str, str],
+    nonce: str,
 ) -> tuple[list[str], dict[str, str]]:
     vault: dict[str, str] = {}
     value_to_placeholder: dict[tuple[str, str], str] = {}
@@ -44,7 +100,11 @@ def _redact_conversation(
             placeholder = value_to_placeholder.get(key)
             if placeholder is None:
                 type_counts[finding.type] = type_counts.get(finding.type, 0) + 1
-                placeholder = f"<{finding.type}_{type_counts[finding.type]}>"
+                # Nonce makes the token unguessable: without it, a model told
+                # (or prompt-injected into guessing) the naming convention
+                # could emit "<EMAIL_1>" blind and have restore() fill in a
+                # real secret it never actually round-tripped.
+                placeholder = f"<{finding.type}_{nonce}_{type_counts[finding.type]}>"
                 value_to_placeholder[key] = placeholder
                 vault[placeholder] = finding.text
             placeholder_by_span[(finding.start, finding.end)] = placeholder
@@ -60,27 +120,38 @@ def _redact_conversation(
 
 def build_upstream_messages(
     messages: list[dict], policy: dict[str, str]
-) -> tuple[list[dict], dict[str, str]]:
+) -> tuple[list[dict], dict[str, str], str, list[Finding]]:
+    """Returns (upstream_messages, vault, action, findings_for_logging) on
+    success. Raises BlockedError (carrying categories and findings, for
+    logging) when the request is blocked, including when a value is split
+    across message boundaries.
+    """
     findings_per_message = scan_messages(messages)
     flat_findings = [f for fs in findings_per_message for f in fs]
+
+    cross_message_findings = find_cross_message_findings(messages, findings_per_message)
+    all_findings = flat_findings + cross_message_findings
+
     action = overall_action(flat_findings, policy)
 
-    if action == "block":
+    if action == "block" or cross_message_findings:
         categories = sorted(
             {f.type for f in flat_findings if action_for(f.type, policy) == "block"}
+            | {f.type for f in cross_message_findings}
         )
-        raise BlockedError(categories)
+        raise BlockedError(categories, all_findings)
 
     if action == "redact":
         texts = [m["content"] for m in messages]
-        clean_texts, vault = _redact_conversation(texts, findings_per_message, policy)
+        nonce = secrets.token_hex(4)
+        clean_texts, vault = _redact_conversation(texts, findings_per_message, policy, nonce)
         upstream_messages = [{"role": "system", "content": PLACEHOLDER_NOTICE}]
         upstream_messages += [
             {**m, "content": clean_text} for m, clean_text in zip(messages, clean_texts)
         ]
-        return upstream_messages, vault
+        return upstream_messages, vault, action, all_findings
 
-    return list(messages), {}
+    return list(messages), {}, action, all_findings
 
 
 class MockUpstream:

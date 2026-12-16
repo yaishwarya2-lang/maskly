@@ -28,7 +28,7 @@ _PAN_FORMAT = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
 
 
 def verhoeff_checksum(number: str) -> bool:
-    digits_str = number.replace(" ", "").replace("-", "")
+    digits_str = number.replace(" ", "").replace("-", "").replace(".", "")
     if not digits_str.isdigit() or len(digits_str) != 12:
         return False
 
@@ -39,7 +39,7 @@ def verhoeff_checksum(number: str) -> bool:
 
 
 def luhn_checksum(number: str) -> bool:
-    digits_str = number.replace(" ", "").replace("-", "")
+    digits_str = number.replace(" ", "").replace("-", "").replace(".", "")
     if not digits_str.isdigit() or not (13 <= len(digits_str) <= 19):
         return False
 
@@ -55,4 +55,4 @@ def luhn_checksum(number: str) -> bool:
 
 
 def is_valid_pan(pan: str) -> bool:
-    return bool(_PAN_FORMAT.match(pan))
+    return bool(_PAN_FORMAT.match(pan.upper()))

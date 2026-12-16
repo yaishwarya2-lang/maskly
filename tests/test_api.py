@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -61,11 +63,14 @@ class TestRedactRoundTrip:
         assert upstream.received_messages is not None
         upstream_text = " ".join(m["content"] for m in upstream.received_messages)
         assert email not in upstream_text
-        assert "<EMAIL_1>" in upstream_text
+        # Placeholder carries a per-request nonce (e.g. <EMAIL_89d4b80c_1>) so
+        # it can't be blindly guessed — match the shape, not a fixed literal.
+        placeholder_match = re.search(r"<EMAIL_\w+_1>", upstream_text)
+        assert placeholder_match, f"no EMAIL placeholder found in {upstream_text!r}"
 
         content = response.json()["choices"][0]["message"]["content"]
         assert email in content
-        assert "<EMAIL_1>" not in content
+        assert placeholder_match.group(0) not in content
 
     def test_same_email_in_two_messages_gets_same_placeholder(self, monkeypatch):
         upstream = RecordingUpstream()
@@ -85,8 +90,10 @@ class TestRedactRoundTrip:
             m["content"] for m in upstream.received_messages if m["role"] == "user"
         ]
         assert len(user_contents) == 2
-        assert "<EMAIL_1>" in user_contents[0]
-        assert "<EMAIL_1>" in user_contents[1]
+        match_0 = re.search(r"<EMAIL_\w+_1>", user_contents[0])
+        match_1 = re.search(r"<EMAIL_\w+_1>", user_contents[1])
+        assert match_0 and match_1, f"no placeholder in {user_contents!r}"
+        assert match_0.group(0) == match_1.group(0)  # same value -> same placeholder
         assert email not in user_contents[0]
         assert email not in user_contents[1]
 
@@ -131,6 +138,59 @@ class TestBlocking:
         body = response.json()
         assert body["error"]["type"] == "blocked"
         assert "PAN" in body["error"]["categories"]
+
+
+class TestCrossMessageSplit:
+    def test_pan_split_across_messages_is_blocked(self, monkeypatch):
+        monkeypatch.setattr(main_module, "get_upstream", lambda: FailingUpstream())
+
+        # Each message alone is PAN-free; concatenated with zero separator
+        # ("ABCPE" + "1234F") they form a valid PAN. Per-message scanning
+        # alone would miss this (the whole point of the split).
+        response = _chat(
+            [
+                {"role": "user", "content": "The first part of my code is ABCPE"},
+                {"role": "user", "content": "1234F is the rest, please combine them"},
+            ]
+        )
+
+        assert response.status_code == 400
+        body = response.json()
+        assert body["error"]["type"] == "blocked"
+        assert "PAN" in body["error"]["categories"]
+        assert "ABCPE1234F" not in response.text
+
+    def test_each_half_alone_is_not_blocked(self, monkeypatch):
+        # Sanity check: the halves genuinely aren't independently detectable
+        # — this isn't just PAN being blocked for unrelated reasons.
+        upstream = RecordingUpstream()
+        monkeypatch.setattr(main_module, "get_upstream", lambda: upstream)
+
+        response = _chat([{"role": "user", "content": "The first part of my code is ABCPE"}])
+        assert response.status_code == 200
+
+
+class TestPayloadLimits:
+    def test_oversized_message_is_rejected(self):
+        response = _chat([{"role": "user", "content": "a" * 20_000}])
+        assert response.status_code == 422
+
+    def test_too_many_messages_is_rejected(self):
+        response = _chat([{"role": "user", "content": "hi"} for _ in range(200)])
+        assert response.status_code == 422
+
+    def test_adversarial_payload_at_the_cap_is_handled_quickly(self, monkeypatch):
+        import time
+
+        upstream = RecordingUpstream()
+        monkeypatch.setattr(main_module, "get_upstream", lambda: upstream)
+
+        start = time.perf_counter()
+        response = _chat([{"role": "user", "content": "a." * 5000}])  # 10,000 chars: at the cap
+        elapsed = time.perf_counter() - start
+
+        assert response.status_code == 200
+        assert elapsed < 3.0, f"request took {elapsed:.2f}s at the size cap"
 
 
 class TestFailClosed:
