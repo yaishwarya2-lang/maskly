@@ -271,7 +271,7 @@ with tab_dashboard:
             alt="Most recent proxy requests with user, action, status, and latency",
         )
 
-        st.subheader("Detector eval (Phase 5)", icon=":material/science:")
+        st.subheader("Detector eval", icon=":material/science:")
         st.caption(
             "Benchmarked against a synthetic dataset of 130 known PII / "
             "look-alike / evasion cases."
