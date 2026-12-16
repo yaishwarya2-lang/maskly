@@ -56,28 +56,46 @@ _CROSS_MESSAGE_TYPES = {
 def find_cross_message_findings(
     messages: list[dict], findings_per_message: list[list[Finding]]
 ) -> list[Finding]:
-    """Findings visible only when the whole conversation is read as one block
-    of text — e.g. a sensitive value split across adjacent messages
-    ("ABCPE" then "1234F") specifically to dodge per-message scanning.
+    """Findings visible only when the conversation is read as one block of
+    text — e.g. a sensitive value split across adjacent messages ("ABCPE"
+    then "1234F") specifically to dodge per-message scanning.
 
     These can't be safely redacted in place (the value doesn't exist as a
     single span in any one message), so callers should treat their presence
     as block-worthy regardless of the entity type's own configured policy
     action: failing closed beats silently letting a detected value through.
 
-    Best-effort mitigation for one specific splitting strategy (no gap
-    between the pieces), not a complete defense against every way text
-    could be split across turns.
+    Checks two concatenations, not just one: every message in order (catches
+    a split across consecutive messages in a single request, any role), and
+    user messages only, in order (catches the same split across real
+    conversation turns — a real chat always has an assistant reply between
+    user turns, which breaks naive whole-conversation concatenation and let
+    a user-authored split through undetected; confirmed with
+    "ABCPE" / assistant reply / "1234F" slipping past the single
+    whole-conversation check entirely). Still only a best-effort mitigation
+    for splits with no gap between the pieces, not a complete defense
+    against every way text could be split across turns — and the user-only
+    check trades a small amount of extra false positives (two unrelated user
+    turns whose boundary coincidentally looks like PII) for closing that gap,
+    consistent with failing closed.
     """
     flat_findings = [f for fs in findings_per_message for f in fs]
     seen = {(f.type, f.text) for f in flat_findings}
-    combined_text = "".join(m["content"] for m in messages)
-    concat_findings = detector.detect(combined_text)
-    return [
-        f
-        for f in concat_findings
-        if f.type in _CROSS_MESSAGE_TYPES and (f.type, f.text) not in seen
+
+    combined_texts = [
+        "".join(m["content"] for m in messages),
+        "".join(m["content"] for m in messages if m["role"] == "user"),
     ]
+
+    results: list[Finding] = []
+    found_pairs: set[tuple[str, str]] = set()
+    for combined_text in combined_texts:
+        for f in detector.detect(combined_text):
+            key = (f.type, f.text)
+            if f.type in _CROSS_MESSAGE_TYPES and key not in seen and key not in found_pairs:
+                found_pairs.add(key)
+                results.append(f)
+    return results
 
 
 def _redact_conversation(
@@ -92,7 +110,13 @@ def _redact_conversation(
     clean_texts: list[str] = []
 
     for text, findings in zip(texts, findings_per_message):
-        redact_findings = [f for f in findings if action_for(f.type, policy) == "redact"]
+        # Anything not explicitly "allow" gets redacted before it reaches the
+        # upstream model — not just "redact". A finding can't be "block" here
+        # (that raises before this function is ever called), so the only
+        # other values are "redact" and any future/unrecognized action (e.g.
+        # "warn"): defaulting those to pass through raw would silently leak
+        # PII upstream the first time such an action is ever configured.
+        redact_findings = [f for f in findings if action_for(f.type, policy) != "allow"]
         placeholder_by_span: dict[tuple[int, int], str] = {}
 
         for finding in sorted(redact_findings, key=lambda f: f.start):
@@ -141,7 +165,7 @@ def build_upstream_messages(
         )
         raise BlockedError(categories, all_findings)
 
-    if action == "redact":
+    if action != "allow":
         texts = [m["content"] for m in messages]
         nonce = secrets.token_hex(4)
         clean_texts, vault = _redact_conversation(texts, findings_per_message, policy, nonce)

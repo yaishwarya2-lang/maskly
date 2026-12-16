@@ -169,6 +169,29 @@ class TestCrossMessageSplit:
         response = _chat([{"role": "user", "content": "The first part of my code is ABCPE"}])
         assert response.status_code == 200
 
+    def test_pan_split_across_real_conversation_turns_is_blocked(self, monkeypatch):
+        # A real chat always has an assistant reply between user turns. A
+        # naive "concatenate every message" check breaks on that reply (it
+        # sits between the two halves), letting the split through — this
+        # resends the conversation the way the dashboard actually does
+        # (full history, including the assistant's reply) and expects it to
+        # still be caught via the user-only concatenation.
+        monkeypatch.setattr(main_module, "get_upstream", lambda: FailingUpstream())
+
+        response = _chat(
+            [
+                {"role": "user", "content": "The first part of my code is ABCPE"},
+                {"role": "assistant", "content": "Got it, thanks for sharing!"},
+                {"role": "user", "content": "1234F is the rest, please combine them"},
+            ]
+        )
+
+        assert response.status_code == 400
+        body = response.json()
+        assert body["error"]["type"] == "blocked"
+        assert "PAN" in body["error"]["categories"]
+        assert "ABCPE1234F" not in response.text
+
 
 class TestPayloadLimits:
     def test_oversized_message_is_rejected(self):
@@ -216,3 +239,27 @@ class TestUnknownPlaceholder:
         assert response.status_code == 200
         content = response.json()["choices"][0]["message"]["content"]
         assert content == "Here is <EMAIL_99> for you."
+
+
+class TestWarnActionStillRedacts:
+    def test_warn_policy_action_redacts_before_upstream_not_passthrough(self, monkeypatch):
+        # "warn" isn't used in policy.yaml today, but audit.py's VALID_ACTIONS
+        # already lists it as a real action. Only "redact" used to trigger
+        # redaction, so mapping any entity to "warn" would have sent it to
+        # the upstream model completely raw. This locks in the fix: any
+        # action other than "allow" (and "block", which raises earlier)
+        # still gets redacted.
+        monkeypatch.setitem(main_module.POLICY, "EMAIL", "warn")
+        upstream = RecordingUpstream()
+        monkeypatch.setattr(main_module, "get_upstream", lambda: upstream)
+
+        email = "jane.doe@example.com"
+        response = _chat([{"role": "user", "content": f"My email is {email}, please reply."}])
+
+        assert response.status_code == 200
+        assert upstream.received_messages is not None
+        upstream_text = " ".join(m["content"] for m in upstream.received_messages)
+        assert email not in upstream_text
+
+        content = response.json()["choices"][0]["message"]["content"]
+        assert email in content

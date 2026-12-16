@@ -7,6 +7,12 @@ import streamlit as st
 
 st.set_page_config(page_title="Maskly", page_icon=":material/shield:", layout="wide")
 st.title("Maskly", icon=":material/shield:")
+st.caption(
+    "Catches emails, phone numbers, PAN/Aadhaar, card numbers, and API keys in "
+    "your chat messages, and redacts or blocks them before they reach the model."
+)
+
+TAB_LABELS = [":material/chat: Chat", ":material/monitoring: Audit dashboard"]
 
 EXAMPLE_PROMPTS = {
     ":material/chat: Say hello": "Hello, how are you?",
@@ -25,6 +31,10 @@ if "display_log" not in st.session_state:
 def _clear_chat() -> None:
     st.session_state.conversation = []
     st.session_state.display_log = []
+
+
+def _go_to_audit_dashboard() -> None:
+    st.session_state["active_tab"] = TAB_LABELS[1]
 
 
 def _default_proxy_url() -> str:
@@ -74,9 +84,7 @@ with st.sidebar:
         on_click=_clear_chat,
     )
 
-tab_chat, tab_dashboard = st.tabs(
-    [":material/chat: Chat", ":material/monitoring: Audit dashboard"]
-)
+tab_chat, tab_dashboard = st.tabs(TAB_LABELS, key="active_tab", on_change="rerun")
 
 # ---------------------------------------------------------------------------
 # Chat tab: send prompts through the FastAPI proxy
@@ -95,6 +103,18 @@ with tab_chat:
         categories = status.get("categories") or sorted(status.get("entity_counts", {}))
         text = f"{label}: {', '.join(categories)}" if categories else label
         st.badge(text, icon=icon, color=color)
+
+    with st.container(border=True, horizontal=True, vertical_alignment="center"):
+        st.markdown(
+            ":material/monitoring: **Curious what Maskly caught?** Every redaction "
+            "and block from this chat is logged live."
+        )
+        st.button(
+            "View audit dashboard",
+            icon=":material/arrow_forward:",
+            type="primary",
+            on_click=_go_to_audit_dashboard,
+        )
 
     with st.container():
         for entry in st.session_state.display_log:
