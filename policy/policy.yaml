@@ -1,0 +1,8 @@
+entities:
+  EMAIL: redact
+  PHONE_IN: redact
+  AADHAAR: block
+  PAN: block
+  CREDIT_CARD: block
+  AWS_ACCESS_KEY: block
+  PRIVATE_KEY: block
