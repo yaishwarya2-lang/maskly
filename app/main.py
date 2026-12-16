@@ -6,7 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.audit import log_event
+from app.audit import get_events, get_summary, log_event
 from app.policy import load_policy
 from app.proxy import BlockedError, build_upstream_messages, get_upstream
 from app.redactor import restore
@@ -105,3 +105,18 @@ async def chat_completions(req: ChatRequest, request: Request):
             pass
 
     return response_body
+
+
+# The audit log lives in this process's local SQLite file. A dashboard
+# running elsewhere (e.g. Streamlit Community Cloud, which can't see this
+# container's filesystem) reads it through these endpoints instead of a
+# shared DB or direct file access. FastAPI runs sync `def` handlers in a
+# worker thread automatically, so these don't block the event loop.
+@app.get("/audit/summary")
+def audit_summary():
+    return get_summary()
+
+
+@app.get("/audit/events")
+def audit_events(limit: int = 50):
+    return get_events(limit=limit)

@@ -118,3 +118,40 @@ class TestGetSummary:
         assert summary["by_action"] == {"allow": 1, "redact": 2, "block": 1}
         assert summary["entity_type_counts"] == {"EMAIL": 3, "PHONE_IN": 1, "PAN": 1}
         assert summary["avg_latency_ms"] == pytest.approx((10.0 + 20.0 + 30.0 + 5.0) / 4)
+
+
+class TestAuditEndpoints:
+    """The dashboard reads audit data through these endpoints rather than
+    the SQLite file directly, since it may run on a different host than the
+    proxy that writes audit.db (e.g. Streamlit Community Cloud)."""
+
+    def test_summary_endpoint_reflects_logged_requests(self):
+        _chat([{"role": "user", "content": "My email is jane.doe@example.com."}])
+        _chat([{"role": "user", "content": "Hello there"}])
+
+        response = client.get("/audit/summary")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["total"] == 2
+        assert body["by_action"] == {"redact": 1, "allow": 1}
+
+    def test_events_endpoint_reflects_logged_requests(self):
+        _chat([{"role": "user", "content": "hi"}], headers={"X-User-Id": "alice"})
+
+        response = client.get("/audit/events")
+
+        assert response.status_code == 200
+        events = response.json()
+        assert len(events) == 1
+        assert events[0]["user"] == "alice"
+        assert events[0]["action"] == "allow"
+
+    def test_events_endpoint_respects_limit(self):
+        for _ in range(3):
+            _chat([{"role": "user", "content": "hi"}])
+
+        response = client.get("/audit/events", params={"limit": 2})
+
+        assert response.status_code == 200
+        assert len(response.json()) == 2

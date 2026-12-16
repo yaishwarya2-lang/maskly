@@ -15,8 +15,11 @@ reply), or blocked outright — before it ever reaches the upstream LLM.
   a real OpenAI/Anthropic-compatible API), restores placeholders in the
   reply, and logs one audit entry per request (`app/audit.py`, entity-type
   counts only — never raw content).
-- **`dashboard/`** — a Streamlit app combining a chat UI (talks to the proxy
-  over HTTP) and an audit dashboard (reads the SQLite log) in one page.
+- **`dashboard/`** — a Streamlit app combining a chat UI and an audit
+  dashboard in one page, both talking to the proxy over HTTP (the audit
+  dashboard via `/audit/summary` and `/audit/events`, so it works even when
+  the dashboard and proxy run on different hosts, e.g. the proxy on Render
+  and the dashboard on Streamlit Community Cloud).
 
 ## Run it locally
 

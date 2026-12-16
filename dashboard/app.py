@@ -1,26 +1,9 @@
-import importlib.util
 import os
 from datetime import datetime, timezone
-from pathlib import Path
 
 import httpx
 import pandas as pd
 import streamlit as st
-
-# Streamlit inserts this script's own directory (dashboard/) at the front of
-# sys.path. Since this file is named app.py, `import app` (or `from app...`)
-# resolves to this very file instead of the real app/ package at the project
-# root, no matter how sys.path is reordered — and worse, under repeated
-# reruns (as AppTest or the live server does) that collision can turn into
-# dashboard/app.py importing itself recursively. app/audit.py only depends
-# on the stdlib, so load it directly from its file path instead, sidestepping
-# the "app" name collision entirely.
-_AUDIT_MODULE_PATH = Path(__file__).resolve().parent.parent / "app" / "audit.py"
-_audit_spec = importlib.util.spec_from_file_location("maskly_audit", _AUDIT_MODULE_PATH)
-_audit = importlib.util.module_from_spec(_audit_spec)
-_audit_spec.loader.exec_module(_audit)
-get_events = _audit.get_events
-get_summary = _audit.get_summary
 
 st.set_page_config(page_title="Maskly", page_icon=":material/shield:", layout="wide")
 st.title("Maskly", icon=":material/shield:")
@@ -55,6 +38,27 @@ def _default_proxy_url() -> str:
     except Exception:
         pass
     return os.environ.get("PROXY_URL", "http://127.0.0.1:8000")
+
+
+def _fetch_summary(proxy_url: str) -> dict | None:
+    # The audit log is written by the proxy process to its own local SQLite
+    # file, which this dashboard (often a separate host, e.g. Streamlit
+    # Community Cloud) can't read directly — so ask the proxy for it over
+    # HTTP instead, the same way the chat tab already talks to it.
+    try:
+        response = httpx.get(f"{proxy_url.rstrip('/')}/audit/summary", timeout=10.0)
+        response.raise_for_status()
+    except httpx.HTTPError:
+        return None
+    return response.json()
+
+
+def _fetch_events(proxy_url: str, limit: int = 50) -> list[dict]:
+    response = httpx.get(
+        f"{proxy_url.rstrip('/')}/audit/events", params={"limit": limit}, timeout=10.0
+    )
+    response.raise_for_status()
+    return response.json()
 
 
 with st.sidebar:
@@ -189,61 +193,59 @@ with tab_chat:
 # ---------------------------------------------------------------------------
 
 with tab_dashboard:
-    db_path = Path(os.environ.get("AUDIT_DB", "audit.db"))
+    summary = _fetch_summary(proxy_url)
 
-    if not db_path.exists():
+    if summary is None:
+        st.warning(f"Could not reach the proxy at {proxy_url} for audit data.")
+    elif summary["total"] == 0:
         st.info("No audit data yet. Send a request through the proxy to see activity here.")
     else:
-        summary = get_summary()
         total = summary["total"]
 
-        if total == 0:
-            st.info("No audit data yet. Send a request through the proxy to see activity here.")
-        else:
-            with st.container(horizontal=True, horizontal_alignment="right"):
-                st.button("Refresh", icon=":material/refresh:")
-            st.caption(
-                f"Last updated {datetime.now(timezone.utc).strftime('%H:%M:%S UTC')}"
-            )
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            st.button("Refresh", icon=":material/refresh:")
+        st.caption(
+            f"Last updated {datetime.now(timezone.utc).strftime('%H:%M:%S UTC')}"
+        )
 
-            block_rate = summary["by_action"].get("block", 0) / total * 100
-            redact_rate = summary["by_action"].get("redact", 0) / total * 100
+        block_rate = summary["by_action"].get("block", 0) / total * 100
+        redact_rate = summary["by_action"].get("redact", 0) / total * 100
 
-            col1, col2, col3, col4 = st.columns(4)
-            col1.metric("Total requests", total, border=True)
-            col2.metric("Block rate", f"{block_rate:.1f}%", border=True)
-            col3.metric("Redaction rate", f"{redact_rate:.1f}%", border=True)
-            col4.metric("Avg latency", f"{summary['avg_latency_ms']:.1f} ms", border=True)
+        col1, col2, col3, col4 = st.columns(4)
+        col1.metric("Total requests", total, border=True)
+        col2.metric("Block rate", f"{block_rate:.1f}%", border=True)
+        col3.metric("Redaction rate", f"{redact_rate:.1f}%", border=True)
+        col4.metric("Avg latency", f"{summary['avg_latency_ms']:.1f} ms", border=True)
 
-            st.subheader("Top entity types detected", icon=":material/fingerprint:")
-            entity_items = sorted(
-                summary["entity_type_counts"].items(), key=lambda item: -item[1]
-            )
-            if entity_items:
-                entity_df = pd.DataFrame(
-                    entity_items, columns=["entity_type", "count"]
-                ).set_index("entity_type")
-                top_entity = entity_items[0][0]
-                st.bar_chart(
-                    entity_df,
-                    alt=f"Entity types found across requests; most common is {top_entity}",
-                )
-            else:
-                st.caption("No entities detected yet.")
-
-            st.subheader("Requests per action", icon=":material/rule:")
-            action_df = pd.DataFrame(
-                summary["by_action"].items(), columns=["action", "count"]
-            ).set_index("action")
+        st.subheader("Top entity types detected", icon=":material/fingerprint:")
+        entity_items = sorted(
+            summary["entity_type_counts"].items(), key=lambda item: -item[1]
+        )
+        if entity_items:
+            entity_df = pd.DataFrame(
+                entity_items, columns=["entity_type", "count"]
+            ).set_index("entity_type")
+            top_entity = entity_items[0][0]
             st.bar_chart(
-                action_df,
-                alt="Count of requests by outcome: allow, redact, or block",
+                entity_df,
+                alt=f"Entity types found across requests; most common is {top_entity}",
             )
+        else:
+            st.caption("No entities detected yet.")
 
-            st.subheader("50 most recent events", icon=":material/history:")
-            events = get_events(limit=50)
-            st.dataframe(
-                pd.DataFrame(events),
-                width="stretch",
-                alt="Most recent proxy requests with user, action, status, and latency",
-            )
+        st.subheader("Requests per action", icon=":material/rule:")
+        action_df = pd.DataFrame(
+            summary["by_action"].items(), columns=["action", "count"]
+        ).set_index("action")
+        st.bar_chart(
+            action_df,
+            alt="Count of requests by outcome: allow, redact, or block",
+        )
+
+        st.subheader("50 most recent events", icon=":material/history:")
+        events = _fetch_events(proxy_url, limit=50)
+        st.dataframe(
+            pd.DataFrame(events),
+            width="stretch",
+            alt="Most recent proxy requests with user, action, status, and latency",
+        )
