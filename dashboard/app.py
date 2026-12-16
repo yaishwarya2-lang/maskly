@@ -1,5 +1,6 @@
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 import pandas as pd
@@ -269,3 +270,15 @@ with tab_dashboard:
             width="stretch",
             alt="Most recent proxy requests with user, action, status, and latency",
         )
+
+        st.subheader("Detector eval (Phase 5)", icon=":material/science:")
+        st.caption(
+            "Benchmarked against a synthetic dataset of 130 known PII / "
+            "look-alike / evasion cases."
+        )
+        eval_report_path = Path(__file__).resolve().parent.parent / "eval" / "results_regex.md"
+        if eval_report_path.exists():
+            with st.expander("View latest eval report (regex detector)"):
+                st.markdown(eval_report_path.read_text(encoding="utf-8"))
+        else:
+            st.caption("No eval report found — run `python -m eval.run_eval --detector regex`.")
