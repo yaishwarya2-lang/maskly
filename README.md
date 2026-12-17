@@ -15,7 +15,7 @@
 
 ## The problem
 
-Support agents paste whole tickets into public chatbots to draft replies faster. Each ticket can carry names, phones, emails, PAN, Aadhaar and card numbers. Once pasted, it can't be pulled back, and the company has no record it happened. That is a compliance risk under India's DPDP Act, GDPR and PCI-DSS.
+Support agents paste whole tickets into public chatbots to draft replies faster. Each ticket can carry names, phones, emails, PAN, Aadhaar and card numbers. Once pasted, it can't be pulled back, and the company has no record it happened.
 
 Banning AI doesn't work, because people use it anyway (shadow AI). maskly keeps the productivity and removes the risk.
 
