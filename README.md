@@ -21,6 +21,9 @@ reply), or blocked outright — before it ever reaches the upstream LLM.
   the dashboard and proxy run on different hosts, e.g. the proxy on Render
   and the dashboard on Streamlit Community Cloud).
 
+  ![Uploading image.png…]()
+
+
 ## Run it locally
 
 ```bash
