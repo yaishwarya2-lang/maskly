@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maskly — an LLM data-leak prevention gateway</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f5f0; --bg2:#efebe3; --surface:#ffffff; --surface2:#f4f1ea;
+  --text:#201e1a; --muted:#716c61; --line:#e4dfd3; --line2:#d3ccba;
+  --ok:#5c7a56; --warn:#9c7a3c; --bad:#a1584a; --accent:#8a6d3b; --accent-dim:#efe7d5;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#15140f; --bg2:#1a1912; --surface:#1e1d17; --surface2:#24231b;
+  --text:#f1ede2; --muted:#a19b8c; --line:#302e24; --line2:#3b382b;
+  --ok:#86a67d; --warn:#cda668; --bad:#c57868; --accent:#cda668; --accent-dim:#2c2718;
+  color-scheme:dark;
+}}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:15.5px/1.65 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+code,.mono,pre,.term,.btn,.tag,.badge,h1,h2,.k,nav{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.w{width:min(100% - 48px,1200px);margin:0 auto}
+a{color:inherit}
+::selection{background:var(--accent);color:#06100e}
+
+/* ---- nav ---- */
+nav.top{position:sticky;top:0;z-index:40;backdrop-filter:blur(10px);background:color-mix(in srgb, var(--bg) 82%, transparent);border-bottom:1px solid var(--line)}
+nav.top .row{display:flex;align-items:center;justify-content:space-between;padding:14px 0;font-size:13px}
+nav.top .brand{display:flex;align-items:center;gap:8px;font-weight:700;color:var(--text)}
+nav.top .dot{width:9px;height:9px;border-radius:3px;background:var(--accent);box-shadow:0 0 0 3px var(--accent-dim)}
+nav.top .links a{color:var(--muted);text-decoration:none;margin-left:20px}
+nav.top .links a:hover{color:var(--accent)}
+
+/* ---- hero: split layout ---- */
+.hero{padding:64px 0 50px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(24px,4vw,46px);align-items:center}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);background:var(--accent-dim);border:1px solid var(--line2);padding:5px 11px;border-radius:999px;margin-bottom:18px}
+.eyebrow i{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent)}
+h1.hl{font-size:clamp(28px,4vw,42px);line-height:1.18;letter-spacing:-.02em;margin:0 0 16px;font-weight:800}
+h1.hl .r{color:var(--bad)}
+h1.hl .g{color:var(--ok)}
+.lead{font-size:16.5px;color:var(--muted);max-width:50ch;margin:0 0 26px}
+.projects{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.proj{display:block;padding:22px 20px;border:1px solid var(--line2);border-radius:14px;background:var(--surface);color:inherit;text-decoration:none;transition:border-color .15s,transform .15s}
+.proj:hover{border-color:var(--accent);transform:translateY(-3px)}
+.proj h3{font-size:16px;margin:0 0 8px;font-weight:800;color:var(--text)}
+.proj h3 i{color:var(--accent);font-style:normal;margin-left:3px}
+.proj p{color:var(--muted);font-size:14px;margin:0;line-height:1.55}
+@media (max-width:720px){.projects{grid-template-columns:1fr}}
+.statement{background:var(--bg2);text-align:center}
+.statement .k{text-align:center}
+h2.stmt{font-size:clamp(26px,4.2vw,40px);max-width:17ch;margin:0 auto 18px;font-weight:800;line-height:1.22;letter-spacing:-.01em}
+h2.stmt .r{color:var(--bad)}
+.stmtsub{color:var(--muted);max-width:58ch;margin:0 auto;font-size:16.5px}
+.cta{display:flex;gap:10px;flex-wrap:wrap}
+.btn{padding:11px 18px;border-radius:9px;font-size:13px;font-weight:600;text-decoration:none;border:1px solid var(--line2);color:var(--text);background:var(--surface);display:inline-flex;align-items:center;gap:8px}
+.btn.p{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.btn:hover{border-color:var(--accent)}
+.btn.icon{padding:11px 14px;font-weight:700;color:var(--muted)}
+.btn.icon:hover{color:var(--accent)}
+
+/* ---- terminal window ---- */
+.term{background:var(--bg2);border:1px solid var(--line2);border-radius:12px;overflow:hidden;box-shadow:0 20px 60px -20px rgba(0,0,0,.6)}
+.term .bar{display:flex;align-items:center;gap:7px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.term .bar i{width:10px;height:10px;border-radius:50%;display:block}
+.term .bar i:nth-child(1){background:#f87171}.term .bar i:nth-child(2){background:#f0b429}.term .bar i:nth-child(3){background:#34d399}
+.term .bar span{margin-left:8px;font-size:11.5px;color:var(--muted)}
+.term .body{padding:18px 16px;font-size:13px;line-height:1.85;min-height:230px}
+.term .ln{white-space:pre-wrap;word-break:break-word}
+.term .u{color:var(--muted)}
+.term .ok{color:var(--ok)}
+.term .bl{color:var(--bad)}
+.term .rd{color:var(--warn)}
+.term .cur{display:inline-block;width:7px;height:14px;background:var(--accent);margin-left:2px;vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+section{padding:50px 0;border-top:1px solid var(--line)}
+.k{font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:700;margin:0 0 10px}
+h2{font-size:clamp(21px,2.6vw,28px);margin:0 0 10px;line-height:1.25;letter-spacing:-.01em;font-weight:800}
+.sub{color:var(--muted);max-width:62ch;margin:0 0 26px}
+
+/* ---- sandbox ---- */
+.sandbox{background:var(--surface);border:1px solid var(--line2);border-radius:14px;padding:22px}
+.sandbox .row{display:grid;grid-template-columns:1fr 230px;gap:18px}
+.sandbox textarea{width:100%;min-height:92px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;color:var(--text);font:14px/1.5 "JetBrains Mono",monospace;padding:12px;resize:vertical}
+.sandbox textarea:focus{outline:none;border-color:var(--accent)}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.chip{font-size:12px;padding:6px 11px;border-radius:999px;border:1px solid var(--line2);background:var(--bg2);color:var(--muted);cursor:pointer}
+.chip:hover{color:var(--accent);border-color:var(--accent)}
+.verdict{border:1px solid var(--line2);border-radius:10px;padding:14px;background:var(--bg2);display:flex;flex-direction:column;gap:10px;justify-content:center;min-height:92px}
+.badge{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:700;padding:6px 12px;border-radius:999px;width:fit-content}
+.badge.block{background:color-mix(in srgb, var(--bad) 14%, transparent);color:var(--bad);border:1px solid color-mix(in srgb, var(--bad) 40%, transparent)}
+.badge.redact{background:color-mix(in srgb, var(--warn) 14%, transparent);color:var(--warn);border:1px solid color-mix(in srgb, var(--warn) 40%, transparent)}
+.badge.allow{background:color-mix(in srgb, var(--ok) 14%, transparent);color:var(--ok);border:1px solid color-mix(in srgb, var(--ok) 40%, transparent)}
+.verdict .out{font:13px/1.5 "JetBrains Mono",monospace;color:var(--text);word-break:break-word}
+.verdict .why{font-size:12px;color:var(--muted)}
+.note{font-size:12px;color:var(--muted);margin-top:14px}
+
+/* ---- pipeline ---- */
+.pipeline{display:grid;grid-template-columns:repeat(4,1fr);gap:0;counter-reset:step}
+.pipeline .stage{position:relative;padding:20px 18px 18px;border:1px solid var(--line2);background:var(--surface)}
+.pipeline .stage:not(:last-child){border-right:none}
+.pipeline .stage:first-child{border-radius:12px 0 0 12px}
+.pipeline .stage:last-child{border-radius:0 12px 12px 0}
+.pipeline .stage::after{content:"→";position:absolute;right:-11px;top:50%;transform:translateY(-50%);color:var(--muted);font-size:14px;z-index:2;background:var(--bg);width:20px;text-align:center}
+.pipeline .stage:last-child::after{content:none}
+.pipeline .ic{width:34px;height:34px;border-radius:9px;background:var(--accent-dim);color:var(--accent);display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+.pipeline .ic svg{width:18px;height:18px}
+.pipeline h3{font-size:14.5px;margin:0 0 6px;font-family:"JetBrains Mono",monospace}
+.pipeline p{font-size:13px;color:var(--muted);margin:0;line-height:1.55}
+
+/* ---- video proof ---- */
+.proof-layout{display:grid;grid-template-columns:minmax(240px,.8fr) minmax(0,1.35fr);gap:28px;align-items:center}
+.proof-copy h2{margin-bottom:12px}
+.proof-copy .sub{margin-bottom:0}
+.proof{min-width:0;border:1px solid var(--line2);border-radius:14px;overflow:hidden;background:#000}
+.proof video{display:block;width:100%;aspect-ratio:16/9;height:auto;object-fit:contain;background:#000}
+.proof .cap{padding:12px 16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px}
+
+/* ---- eval bars ---- */
+.evalgrid{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.metric{margin-bottom:16px}
+.metric .top{display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:5px}
+.metric .top b{font-family:"JetBrains Mono",monospace}
+.metric .top span{color:var(--muted)}
+.bar{height:8px;border-radius:5px;background:var(--line);overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.bar .p{background:var(--accent)}
+.bar .r{background:var(--ok)}
+.legend{display:flex;gap:16px;font-size:11.5px;color:var(--muted);margin-top:2px}
+.legend b{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:1px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.stat{border:1px solid var(--line2);border-radius:10px;padding:14px;background:var(--surface2)}
+.stat b{display:block;font-size:20px;font-family:"JetBrains Mono",monospace;color:var(--text)}
+.stat span{font-size:11.5px;color:var(--muted)}
+
+/* ---- limitations ---- */
+.warnbox{background:var(--bg2);border:1px solid color-mix(in srgb, var(--warn) 35%, transparent);border-radius:12px;padding:0;overflow:hidden}
+.warnbox .hd{padding:10px 16px;border-bottom:1px solid color-mix(in srgb, var(--warn) 30%, transparent);font-size:12px;color:var(--warn);font-family:"JetBrains Mono",monospace;display:flex;align-items:center;gap:8px}
+.warnbox ul{list-style:none;margin:0;padding:14px 18px}
+.warnbox li{font:13px/1.7 "JetBrains Mono",monospace;color:var(--text);padding-left:20px;position:relative}
+.warnbox li::before{content:"!";position:absolute;left:0;color:var(--warn);font-weight:800}
+.warnbox li b{color:var(--muted);font-weight:400}
+
+/* ---- footer ---- */
+footer{padding:36px 0 50px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}
+footer a{color:var(--accent);text-decoration:none}
+footer .cols{display:flex;justify-content:space-between;flex-wrap:wrap;gap:20px}
+
+@media(max-width:900px){
+  nav.top .links{display:flex;gap:0;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:62vw}
+  nav.top .links a{margin-left:16px;flex:none}
+  .hero{grid-template-columns:1fr}
+  .proof-layout{grid-template-columns:1fr;gap:20px}
+  .sandbox .row{grid-template-columns:1fr}
+  .projects{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pipeline{grid-template-columns:1fr 1fr}
+  .pipeline .stage{border-right:1px solid var(--line2) !important;border-radius:0 !important}
+  .pipeline .stage::after{content:none}
+  .evalgrid{grid-template-columns:1fr}
+  .stats{grid-template-columns:1fr 1fr}
+}
+@media(max-width:560px){
+  .w{width:min(100% - 32px,1200px)}
+  .hero{padding:42px 0 34px}
+  section{padding:38px 0}
+  .projects,.pipeline{grid-template-columns:1fr}
+  .pipeline .stage{border-right:1px solid var(--line2) !important;border-radius:10px !important}
+  .stats{grid-template-columns:1fr 1fr}
+}
+</style>
+</head><body>
+
+<nav class="top"><div class="w row">
+  <div class="brand"><i class="dot"></i>maskly</div>
+  <div class="links">
+    <a href="#proof">Demo</a>
+    <a href="#try">Try it</a>
+    <a href="#pipeline">How it works</a>
+    <a href="#eval">Results</a>
+    <a href="https://github.com/yaishwarya2-lang/maskly">GitHub</a>
+  </div>
+</div></nav>
+
+<div class="w hero">
+  <div>
+    <div class="eyebrow"><i></i>LLM data-leak prevention gateway</div>
+    <h1 class="hl">Every prompt is a <span class="r">potential leak</span>. Maskly decides <span class="g">what gets through</span>.</h1>
+    <p class="lead">A proxy that sits between employees and any LLM. It detects Aadhaar, PAN, card numbers, cloud keys, emails and phone numbers in every message, then blocks, redacts or lets it through — before anything reaches the model.</p>
+    <div class="cta">
+      <a class="btn p" href="#try">Try the live sandbox ↓</a>
+      <a class="btn" href="#proof">Watch the demo</a>
+      <a class="btn" href="https://maskly.streamlit.app">Open the real app</a>
+      <a class="btn icon" href="https://github.com/yaishwarya2-lang/maskly" title="GitHub" aria-label="GitHub">GH</a>
+      <a class="btn icon" href="https://www.linkedin.com/in/aisshwaryayadav24" title="LinkedIn" aria-label="LinkedIn">in</a>
+    </div>
+  </div>
+  <div class="term" id="termbox">
+    <div class="bar"><i></i><i></i><i></i><span>maskly — live request log</span></div>
+    <div class="body" id="termbody"></div>
+  </div>
+</div>
+
+<section id="why" class="statement">
+  <div class="w">
+    <p class="k">Why Maskly exists</p>
+    <h2 class="stmt">Copy-paste doesn't ask permission.<br>Neither does the <span class="r">leak</span>.</h2>
+    <p class="stmtsub">Your employees will keep pasting Aadhaar numbers, PAN, card details and API keys into ChatGPT — because typing it is faster than asking IT. Maskly is the one piece of infrastructure that makes sure the sensitive part never leaves the building.</p>
+  </div>
+</section>
+
+<section id="proof">
+  <div class="w">
+    <div class="proof-layout">
+      <div class="proof-copy">
+        <p class="k">The real thing</p>
+        <h2>See it in the actual app</h2>
+        <p class="sub">A recording of the live Streamlit demo: a clean message passing through, then Aadhaar / PAN / card numbers getting blocked and a phone + email getting redacted, then the audit dashboard and the eval report.</p>
+      </div>
+      <div class="proof">
+        <video controls playsinline preload="metadata" src="Maskly_LinkedIn_v1.mp4" aria-label="Maskly application demo recording"></video>
+        <div class="cap"><span>maskly.streamlit.app — demo recording</span><span>Watch the walkthrough</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="try">
+  <div class="w">
+    <p class="k">Try it yourself</p>
+    <h2>Paste a message. See the verdict.</h2>
+    <p class="sub">This runs in your browser — a simplified re-implementation of Maskly's own detectors (regex + the same checksum ideas: Luhn for cards, format rules for PAN, a simple digit check for Aadhaar). The real backend is the Python version in the repo; this is a demo, not the production code.</p>
+    <div class="sandbox">
+      <div class="row">
+        <div>
+          <textarea id="sbIn" placeholder="Type or paste a message… e.g. &quot;My PAN is ABCPE1234F&quot;">Email rahul@x.com about the refund</textarea>
+          <div class="chips" id="sbChips"></div>
+        </div>
+        <div class="verdict" id="sbOut"></div>
+      </div>
+    </div>
+    <p class="note">Entity types covered here: Aadhaar, PAN, credit card, AWS access key, email, phone (+91). The real detector additionally validates private keys and merges overlapping findings by priority.</p>
+  </div>
+</section>
+
+<section id="pipeline">
+  <div class="w">
+    <p class="k">How it works</p>
+    <h2>One request, four decisions</h2>
+    <p class="sub">Every message goes through the same pipeline, whether it's typed by a person or sent by a tool calling the OpenAI-compatible endpoint.</p>
+    <div class="pipeline">
+      <div class="stage"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></div><h3>01 detect</h3><p>Regex finds candidates for 7 entity types; checksum and format validators confirm them.</p></div>
+      <div class="stage"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v6M12 21v-6M5 9l7 3 7-3M5 15l7-3 7 3"/></svg></div><h3>02 decide</h3><p>A YAML policy maps each type to block, redact or warn. Unknown types fail closed to block.</p></div>
+      <div class="stage"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12s3.5-7 9-7 9 7 9 7-3.5 7-9 7-9-7-9-7z"/><path d="M3 3l18 18"/></svg></div><h3>03 redact</h3><p>Values become placeholders before the LLM sees them, then get restored in the reply from a per-request vault.</p></div>
+      <div class="stage"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div><h3>04 log</h3><p>Type, action and latency are logged through a function that structurally can't accept raw values.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="eval">
+  <div class="w">
+    <p class="k">Results</p>
+    <h2>Benchmarked, not just demoed</h2>
+    <p class="sub">Scored against a synthetic dataset of 130 known-PII, look-alike and evasion cases. Precision / recall per entity type, from the regex detector with validators:</p>
+    <div class="evalgrid">
+      <div>
+        <div class="metric"><div class="top"><b>CREDIT_CARD</b><span>P 1.00 · R 1.00</span></div><div class="bar"><i class="p" style="width:100%"></i><i class="r" style="width:0%"></i></div></div>
+        <div class="metric"><div class="top"><b>AADHAAR</b><span>P 1.00 · R 0.62</span></div><div class="bar"><i class="p" style="width:62%"></i><i class="r" style="width:38%"></i></div></div>
+        <div class="metric"><div class="top"><b>AWS_ACCESS_KEY</b><span>P 1.00 · R 0.83</span></div><div class="bar"><i class="p" style="width:83%"></i><i class="r" style="width:17%"></i></div></div>
+        <div class="metric"><div class="top"><b>EMAIL</b><span>P 0.86 · R 0.46</span></div><div class="bar"><i class="p" style="width:46%"></i><i class="r" style="width:54%"></i></div></div>
+        <div class="metric"><div class="top"><b>PAN</b><span>P 0.44 · R 0.67</span></div><div class="bar"><i class="p" style="width:67%"></i><i class="r" style="width:33%"></i></div></div>
+        <div class="legend"><span><b style="background:var(--accent)"></b>recall shown as fill</span><span>precision in the label</span></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><b>0.122ms</b><span>mean added latency</span></div>
+        <div class="stat"><b>0.260ms</b><span>p95 latency</span></div>
+        <div class="stat"><b>10%</b><span>look-alikes flagged</span></div>
+        <div class="stat"><b>130</b><span>test cases scored</span></div>
+        <div class="stat"><b>0%</b><span>evasions caught*</span></div>
+        <div class="stat"><b>0%</b><span>PERSON recall*</span></div>
+      </div>
+    </div>
+    <p class="note">* Known gaps, not hidden: spelled-out contacts and unlabeled names aren't caught by a regex detector. NER (e.g. Presidio) is the planned fix — see below.</p>
+  </div>
+</section>
+
+<section>
+  <div class="w">
+    <p class="k">Honesty check</p>
+    <h2>What it doesn't do yet</h2>
+    <div class="warnbox">
+      <div class="hd">$ maskly --known-limitations</div>
+      <ul>
+        <li>Names aren't detected <b>— regex can't find people's names; NER (Presidio) is planned</b></li>
+        <li>Obfuscation slips through <b>— "john at gmail dot com" or split digits aren't caught</b></li>
+        <li>Only routed traffic is protected <b>— a tool used directly bypasses the proxy</b></li>
+        <li>User ID is self-declared in the demo <b>— production needs real authentication</b></li>
+        <li>Single process + SQLite <b>— fine for a demo or small team, not a replacement for DLP at scale</b></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="more">
+  <div class="w">
+    <p class="k">More work</p>
+    <h2>Other things I've built</h2>
+    <p class="sub">Same approach each time: ship something real, then report what it actually does — including where it falls short.</p>
+    <div class="projects">
+      <a class="proj" href="https://yaishwarya2-lang.github.io/mcp-flight-agent/index.html">
+        <h3>AeroMate<i>→</i></h3>
+        <p>An MCP flight-search agent with memory, live weather and currency lookups, and a tiered-approval loop before it ever acts on a booking.</p>
+      </a>
+      <a class="proj" href="https://yaishwarya2-lang.github.io/interview-practice-call-coach/">
+        <h3>PracticeLab AI<i>→</i></h3>
+        <p>A Telegram bot that asks a real, role-based interview question, waits for your voice note, and replies with feedback on what you nailed and how to go deeper.</p>
+      </a>
+      <a class="proj" href="https://yaishwarya2-lang.github.io/rag-agent-n8n/">
+        <h3>BrewLight Agent<i>→</i></h3>
+        <p>A RAG agent that answers only from your own documents — and says "I don't know" instead of guessing when the answer isn't in them.</p>
+      </a>
+    </div>
+  </div>
+</section>
+
+<footer><div class="w">
+  <div class="cols">
+    <div>Aisshwarya Yadav · Indore, India<br><a href="mailto:yaishwarya2@gmail.com">yaishwarya2@gmail.com</a> · <a href="https://www.linkedin.com/in/aisshwaryayadav24">LinkedIn</a> · <a href="https://github.com/yaishwarya2-lang">GitHub</a></div>
+  </div>
+</div></footer>
+
+<script>
+// ---------- hero terminal animation ----------
+const LOG = [
+  [["u","POST /v1/chat/completions"]],
+  [["u","> scanning message…"]],
+  [["ok","> No PII detected — forwarded to model"]],
+  [["u","POST /v1/chat/completions"]],
+  [["u","> \"Aadhaar: 2625-2331-7140\""]],
+  [["bl","> BLOCK  category=AADHAAR  http=400"]],
+  [["u","POST /v1/chat/completions"]],
+  [["u","> \"Email rahul@x.com about the refund\""]],
+  [["rd","> REDACT  <EMAIL_1> → model sees placeholder"]],
+  [["ok","> restored in reply — rahul@x.com"]],
+  [["u","POST /v1/chat/completions"]],
+  [["u","> \"Card: 4000 0000 0000 1000\""]],
+  [["bl","> BLOCK  category=CREDIT_CARD  http=400"]],
+];
+const tb = document.getElementById("termbody");
+let li = 0, lines = [];
+function renderTerm(){
+  tb.innerHTML = lines.map(l => '<div class="ln '+l[0]+'">'+l[1]+'</div>').join("") +
+    '<div class="ln u">$ <span class="cur"></span></div>';
+  tb.scrollTop = tb.scrollHeight;
+}
+function tick(){
+  const [cls,txt] = LOG[li % LOG.length][0];
+  lines.push([cls, txt]);
+  if(lines.length > 9) lines.shift();
+  renderTerm();
+  li++;
+  setTimeout(tick, cls==="u" ? 650 : 1050);
+}
+renderTerm();
+setTimeout(tick, 500);
+
+// ---------- live sandbox (simplified client-side re-implementation) ----------
+const examples = [
+  "Hi, my name is Liz Taylor",
+  "Aadhaar: 2625 2331 7140",
+  "My PAN is ABCPE1234F",
+  "Card: 4000000000001000",
+  "Reach me at +91 99580 75154",
+  "key=AKIAIOSFODNN7EXAMPLE",
+];
+const chips = document.getElementById("sbChips");
+examples.forEach(ex=>{
+  const b=document.createElement("button");
+  b.className="chip";b.textContent=ex.length>28?ex.slice(0,26)+"…":ex;b.title=ex;
+  b.onclick=()=>{document.getElementById("sbIn").value=ex;evaluate()};
+  chips.appendChild(b);
+});
+
+function luhnOk(s){
+  const d=s.replace(/\D/g,"");
+  if(d.length<13||d.length>19) return false;
+  let sum=0,alt=false;
+  for(let i=d.length-1;i>=0;i--){
+    let n=parseInt(d[i],10);
+    if(alt){n*=2; if(n>9) n-=9;}
+    sum+=n; alt=!alt;
+  }
+  return sum%10===0;
+}
+function aadhaarLike(s){
+  const d=s.replace(/\D/g,"");
+  return d.length===12 && !/^(\d)\1{11}$/.test(d);
+}
+
+const RULES = [
+  {type:"AADHAAR",   action:"block",  re:/\b(\d[\s-]?){12}\b/, extra:(m)=>aadhaarLike(m)},
+  {type:"CREDIT_CARD",action:"block", re:/\b(?:\d[ -]?){13,19}\b/, extra:(m)=>luhnOk(m)},
+  {type:"PAN",       action:"block",  re:/\b[A-Z]{5}[0-9]{4}[A-Z]\b/},
+  {type:"AWS_ACCESS_KEY",action:"block", re:/\bAKIA[0-9A-Z]{16}\b/},
+  {type:"EMAIL",     action:"redact", re:/\b[\w.+-]+@[\w-]+\.[\w.-]+\b/},
+  {type:"PHONE_IN",  action:"redact", re:/(\+?91[\s-]?)?\b[6-9]\d{9}\b|\b\d{5}[\s-]?\d{5}\b/},
+];
+
+function evaluate(){
+  const text = document.getElementById("sbIn").value;
+  const out = document.getElementById("sbOut");
+  if(!text.trim()){
+    out.innerHTML = '<span class="badge allow">● ALLOW</span><span class="why">Nothing to scan.</span>';
+    return;
+  }
+  let hit = null;
+  for(const r of RULES){
+    const m = text.match(r.re);
+    if(m && (!r.extra || r.extra(m[0]))){ hit = {rule:r, match:m[0]}; break; }
+  }
+  if(!hit){
+    out.innerHTML = '<span class="badge allow">✓ ALLOW</span><span class="out">'+esc(text)+'</span><span class="why">No PII found — forwarded to the model unchanged.</span>';
+    return;
+  }
+  if(hit.rule.action === "block"){
+    out.innerHTML = '<span class="badge block">✕ BLOCK</span><span class="why">Detected '+hit.rule.type+'. HTTP 400 — the model never sees this message, only the category.</span>';
+  } else {
+    const placeholder = "<"+hit.rule.type+"_1>";
+    const redacted = text.replace(hit.match, placeholder);
+    out.innerHTML = '<span class="badge redact">◐ REDACT</span><span class="out">'+esc(redacted)+'</span><span class="why">Detected '+hit.rule.type+'. The model sees the placeholder; the real value is restored in the reply.</span>';
+  }
+}
+function esc(s){return s.replace(/[&<>]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
+document.getElementById("sbIn").addEventListener("input", evaluate);
+evaluate();
+</script>
+</body></html>
