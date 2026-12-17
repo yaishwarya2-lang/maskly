@@ -1,4 +1,4 @@
-# maskly
+# Maskly
 
 ![Python](https://img.shields.io/badge/python-3.11-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-proxy-009688)
